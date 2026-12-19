@@ -1,0 +1,10 @@
+[Unit]
+Description=Kickbase bot: run the daily collection after market values update (22:00 German time)
+
+[Timer]
+OnCalendar=*-*-* 22:30:00 Europe/Berlin
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

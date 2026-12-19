@@ -1,0 +1,101 @@
+# kickbase-bot
+
+A bot that learns to play a [Kickbase](https://www.kickbase.com/) season in one league: which players
+score points and why, where market values are heading, how much the other managers overpay on the
+transfer market, and later, what to bid, sell and line up.
+
+**Status: phase 1 of 4: data collection. The bot only reads; it does not bid, sell or change the lineup yet.**
+
+> This is an unofficial hobby project, not affiliated with Kickbase. It uses the undocumented
+> Kickbase API as mapped by the community in
+> [kevinskyba/kickbase-api-doc](https://github.com/kevinskyba/kickbase-api-doc). The API can change
+> at any time, and automated use may be against Kickbase's terms, so use it at your own risk.
+> Requests are throttled (1 per second by default) to keep the load low.
+
+## Roadmap
+
+1. **Data collection** (this phase): a daily snapshot of the league, the market and every player,
+   plus the points and scoring events of every matchday.
+2. **Predictions**: expected points per player and matchday, and the direction of market values.
+3. **Market model**: how much overpay wins an auction in this league, and how each manager bids.
+4. **Decisions**: an optimiser for bids, sales and lineup within the budget, with a confirmation
+   step, and a weekly review of what went wrong that feeds back into the models.
+
+## Setup
+
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+
+```bash
+git clone https://github.com/Rea9eR0/kickbase-bot && cd kickbase-bot
+cp .env.example .env          # then put your Kickbase login in .env
+uv run kickbase-bot leagues   # shows your leagues; copy the id into KICKBASE_LEAGUE_ID in .env
+uv run kickbase-bot collect   # first collection
+uv run kickbase-bot report    # what the bot knows now
+```
+
+Then once, to load the history (about 2 requests per player, so roughly 15–20 minutes):
+
+```bash
+uv run kickbase-bot backfill --limit 10   # try it on a few players first
+uv run kickbase-bot backfill              # then all of them; safe to interrupt and re-run
+```
+
+## Commands
+
+| Command | What it does | Requests |
+|---|---|---|
+| `leagues` | Lists your leagues and their ids | 1 |
+| `collect` | Daily snapshot: budget, market, table, all squads and transfers, every player's market value, fixtures. When a matchday has finished, it also runs `matchday` | ~40 |
+| `matchday [--day N]` | Points and scoring events (passes, shots, duels, goals ...) of every player for one matchday | ~500 |
+| `backfill` | One year of market values and past points for every player, all transfers of every manager | ~1000 |
+| `report` | Prints your squad, the market, the table and data counts from the local database | 0 |
+
+## Running it every day
+
+Market values update once a day at about 22:00 German time. The timer in `deploy/` runs the
+collection at 22:30 (plus up to 20 minutes of random delay):
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp deploy/kickbase-collect.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now kickbase-collect.timer
+journalctl --user -u kickbase-collect -f       # see what it does
+```
+
+The service expects the project in `~/Work/kickbase-bot`; change `WorkingDirectory` if yours is elsewhere.
+
+## Data
+
+Everything is stored in `data/kickbase.db` (SQLite). Every API response is also kept as JSON in
+`raw_responses`, so fields the parser does not know yet are not lost.
+
+| Table | Contents |
+|---|---|
+| `players`, `teams` | Every Bundesliga player and club |
+| `player_snapshots` | Daily market value, trend, average points and fitness status per player |
+| `market_value_history` | Market value per player per day |
+| `market_listings` | What was on your league's market at each run, with price and seller |
+| `managers`, `manager_snapshots` | The managers in your league and their points, rank and team value per day |
+| `squad_snapshots` | Every manager's squad per day, with purchase prices |
+| `transfers` | Every transfer of every manager, with price |
+| `player_matchdays` | Points and minutes per player per matchday |
+| `player_events` | The scoring events behind those points, typed by `event_types` |
+| `v_transfer_overpay` (view) | Price paid vs. market value on the day of each transfer |
+
+Some codes in the API are not documented (for example, the transfer type is assumed to be
+1 = bought and 2 = sold). These are stored as they come and marked in `src/kickbase_bot/db.py`.
+
+## Privacy
+
+Your login lives only in `.env`, and the login token and the database live only in `data/`. Both are
+git-ignored. Never commit them: the database holds the names and squads of the other managers in
+your league.
+
+## Development
+
+```bash
+uv run pytest
+```
+
+The tests run against canned responses and need no Kickbase account.

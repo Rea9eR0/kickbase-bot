@@ -1,0 +1,9 @@
+[Unit]
+Description=Kickbase bot: daily data collection
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Work/kickbase-bot
+ExecStart=/usr/bin/uv run --frozen kickbase-bot collect

@@ -1,0 +1,25 @@
+# --- Secrets: never commit ---
+.env
+.env.*
+!.env.example
+*.token.json
+.token.json
+
+# --- Local data (your league's data stays on your machine) ---
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+
+# Virtual environments
+.venv
