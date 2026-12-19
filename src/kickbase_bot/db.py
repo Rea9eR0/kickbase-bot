@@ -140,21 +140,25 @@ CREATE TABLE IF NOT EXISTS matches (
 );
 
 -- Points per player per matchday (from the performance history and the match centre).
+-- The history also covers other competitions (2. Bundesliga, cups, tournaments) and future fixtures.
 CREATE TABLE IF NOT EXISTS player_matchdays (
     player_id   TEXT NOT NULL,
+    competition TEXT NOT NULL,       -- e.g. 'Bundesliga', '2. Bundesliga'
     season      TEXT NOT NULL,
     matchday    INTEGER NOT NULL,
-    points      INTEGER,         -- NULL when the player did not play
+    match_id    TEXT,
+    points      INTEGER,         -- NULL when the player did not play or the match is in the future
     minutes     INTEGER,         -- minutes played; only the performance history (backfill) sends it
     match_minutes INTEGER,       -- length of the match incl. stoppage time (match centre `mt`)
     status      INTEGER,         -- raw `st`: 5 = full match, 3 = subbed on/off, 1 and 4 = did not play (observed)
+    match_status INTEGER,        -- raw `mdst`: 2 = finished, 0 = not played yet (observed)
     match_date  TEXT,
     team1_id    TEXT,
     team2_id    TEXT,
     team1_goals INTEGER,
     team2_goals INTEGER,
     player_team_id TEXT,
-    PRIMARY KEY (player_id, season, matchday)
+    PRIMARY KEY (player_id, competition, season, matchday)
 );
 
 -- How a player earned their points: one row per scoring event (pass, shot, duel, goal ...).
@@ -227,6 +231,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
         # v0.1 stored the match length from the match centre as `minutes`; move it where it belongs.
         conn.execute("ALTER TABLE player_matchdays ADD COLUMN match_minutes INTEGER")
         conn.execute("UPDATE player_matchdays SET match_minutes = minutes, minutes = NULL")
+    if "competition" not in _columns(conn, "player_matchdays"):
+        _rebuild_player_matchdays(conn)
     conn.execute(
         "UPDATE squad_snapshots SET purchase_price = market_value - mv_gain "
         "WHERE purchase_price IS NULL AND market_value IS NOT NULL AND mv_gain IS NOT NULL"
@@ -261,3 +267,47 @@ def finish_run(conn: sqlite3.Connection, run_id: int, requests: int, error: str 
         (now_iso(), requests, "failed" if error else "ok", error, run_id),
     )
     conn.commit()
+
+
+def _rebuild_player_matchdays(conn: sqlite3.Connection) -> None:
+    """v0.2 had no competition column, so other competitions could overwrite Bundesliga rows.
+
+    Keep the match centre rows (Bundesliga only) and parse the stored performance responses again.
+    """
+    from .collect import store_performance  # local import: collect imports this module
+
+    conn.commit()
+    conn.execute("ALTER TABLE player_matchdays RENAME TO player_matchdays_v02")
+    conn.executescript(SCHEMA)
+    conn.execute(
+        """INSERT INTO player_matchdays
+           (player_id, competition, season, matchday, points, match_minutes, status, match_date,
+            team1_id, team2_id, team1_goals, team2_goals, player_team_id)
+           SELECT player_id, 'Bundesliga', season, matchday, points, match_minutes, status, match_date,
+                  team1_id, team2_id, team1_goals, team2_goals, player_team_id
+           FROM player_matchdays_v02 WHERE match_minutes IS NOT NULL"""
+    )
+    rows = conn.execute(
+        "SELECT path, body FROM raw_responses WHERE path LIKE '/v4/leagues/%/players/%/performance' ORDER BY id"
+    ).fetchall()
+    for row in rows:
+        player_id = row["path"].split("/")[5]
+        store_performance(conn, player_id, json.loads(row["body"]))
+    conn.execute("DROP TABLE player_matchdays_v02")
+    conn.commit()
+
+
+def backup_database(conn: sqlite3.Connection, dest_dir: Path, keep: int = 14) -> Path:
+    """Consistent copy of the live database (safe while other runs write), keeping the newest `keep`."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    dest = dest_dir / f"kickbase-{stamp}.db"
+    target = sqlite3.connect(dest)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    backups = sorted(dest_dir.glob("kickbase-*.db"))
+    for old in backups[:-keep] if keep > 0 else []:
+        old.unlink()
+    return dest

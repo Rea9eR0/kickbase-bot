@@ -8,7 +8,7 @@ from pathlib import Path
 from .client import KickbaseClient, KickbaseError
 from .collect import Collector
 from .config import ConfigError, Settings, load_settings
-from .db import connect, finish_run, start_run, store_raw
+from .db import backup_database, connect, finish_run, start_run, store_raw
 from .report import build_report, money
 
 log = logging.getLogger("kickbase_bot")
@@ -67,6 +67,12 @@ def cmd_backfill(settings: Settings, args) -> int:
     return _run(settings, "backfill", lambda c: c.run_backfill(args.timeframe, args.limit, args.force))
 
 
+def cmd_backup(settings: Settings, args) -> int:
+    dest = backup_database(connect(settings.db_path), args.dir or settings.data_dir / "backups", args.keep)
+    log.info("Backup written to %s", dest)
+    return 0
+
+
 def cmd_report(settings: Settings, _args) -> int:
     print(build_report(connect(settings.db_path)))
     return 0
@@ -93,6 +99,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--limit", type=int, help="Only this many players (to try it out)")
     p.add_argument("--force", action="store_true", help="Also redo players that are already done")
     p.set_defaults(func=cmd_backfill)
+
+    p = sub.add_parser("backup", help="Consistent copy of the database (safe while the bot runs)")
+    p.add_argument("--dir", type=Path, help="Where to put it (default: data/backups)")
+    p.add_argument("--keep", type=int, default=14, help="How many backups to keep (default: 14)")
+    p.set_defaults(func=cmd_backup)
 
     sub.add_parser("report", help="Print an overview from the local database").set_defaults(func=cmd_report)
 

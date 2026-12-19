@@ -54,23 +54,30 @@ optimisation), optionally an LLM for reading injury/lineup news and writing the 
   from history without re-fetching.
 - Tests run against canned responses (`tests/`) and need no account: `uv run pytest`.
 
-## Status (updated 2026-12-19)
+## Status (updated 2026-12-20)
 
 ### Done
 - `src/kickbase_bot/client.py`: Kickbase API v4 client (GET only), token cache in
   `data/.token.json` (mode 600), re-login on 401, retries on 429/5xx, throttling.
-- `src/kickbase_bot/db.py`: schema plus small migrations in `_migrate()`. Add a migration there
-  for every schema change, because a real database already exists.
+- `src/kickbase_bot/db.py`: schema plus migrations in `_migrate()`. Add a migration there for
+  every schema change, because real databases exist. `backup_database()` makes consistent copies.
 - `src/kickbase_bot/collect.py`: `daily`, `matchday` and `backfill` jobs.
 - `src/kickbase_bot/report.py`: plain-text report.
-- `deploy/`: systemd user service and timer (22:30 Europe/Berlin daily). **Not installed yet.**
-- First real collection ran without errors: 505 requests, 475 players, 18 teams, 19 market
-  listings, matchday 13 of season 2026/2027 with ~17,000 scoring events.
+- `deploy/`: systemd service and timer (22:30 Europe/Berlin: backup, then collect), plus
+  `setup-pi.sh`, `move-to-pi.sh` and `pull-from-pi.sh` for running on a Raspberry Pi.
+- First real collection (2026-12-19): 505 requests, no errors. Backfill (2026-12-19): 958 requests,
+  no errors: 173k daily market values (one year, all 475 players) and 67k matchday rows back to
+  2013/14 across Bundesliga, 2. Bundesliga, La Liga and MLS.
+- Fixed in v0.3: matchday rows now carry the competition; before, a 2. Bundesliga matchday could
+  overwrite a Bundesliga one. The migration re-parsed the stored raw responses, no new requests.
+
+### In progress
+- **Moving the bot to a Raspberry Pi 5** (the user's, not set up yet). Plan: flash Raspberry Pi OS
+  Lite 64-bit, then `deploy/move-to-pi.sh`. After that the Pi is the only machine that collects;
+  the PC is for development and gets the Pi's backups with `deploy/pull-from-pi.sh` (a daily PC
+  timer for that is still to be added). The scripts are written but not yet run against a real Pi.
 
 ### Not done yet
-- `backfill` has not been run on the real league (it would load a year of market values and the
-  points history with real minutes played).
-- The daily timer is not installed (see README).
 - The league is new and small, so there is little transfer history yet. The overpay model (phase 3)
   needs a few weeks of daily snapshots of the market before it has anything to learn from.
 
@@ -86,6 +93,9 @@ Verified against real responses (2026-12-19):
 - **Negative event types are match markers** worth 0 points: -9 kickoff, -10/-11 half-time,
   -12 full time, -20 stoppage time(?). -1 seems to be "subbed off" and -2 "subbed on"; -7 and -8
   appear at minute 0 for starters (exact meaning unverified).
+- **The performance history** (`/players/{id}/performance`) lists every season and competition the
+  player played in (`n`: "Bundesliga", "2. Bundesliga", ...), with all 34 matchdays of the current
+  season including future ones (`mdst` 0, no points). `mp` is minutes played as text ("92'").
 - **Match centre status `st`** (in `player_matchdays.status`): 5 = played the full match,
   3 = subbed on or off, 1 and 4 = did not play (points are NULL then).
 - **Match centre `mt` is the match length** (e.g. 94 incl. stoppage time), not minutes played; it
@@ -117,8 +127,7 @@ Still open:
 
 ## Next steps (phase 2: predictions)
 
-1. Install the daily timer, then run `uv run kickbase-bot backfill --limit 10` and then the full
-   `backfill`, to get last season's and this season's points and minutes for every player.
+1. Finish the move to the Pi (see Status) so no day of market data is lost.
 2. Build a feature table per (player, matchday): position, club, opponent strength (from the league
    table and team goals), home/away, recent points and minutes, start probability, status, and the
    player's event mix (share of points from passes vs. duels vs. goals).

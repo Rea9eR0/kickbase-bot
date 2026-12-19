@@ -1,9 +1,12 @@
 [Unit]
-Description=Kickbase bot: daily data collection
+Description=Kickbase bot: nightly backup, then daily data collection
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
 WorkingDirectory=%h/Work/kickbase-bot
-ExecStart=/usr/bin/uv run --frozen kickbase-bot collect
+# uv lives in /usr/bin on the PC and in ~/.local/bin on the Pi.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env uv run --frozen kickbase-bot backup
+ExecStart=/usr/bin/env uv run --frozen kickbase-bot collect

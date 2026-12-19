@@ -49,12 +49,42 @@ uv run kickbase-bot backfill              # then all of them; safe to interrupt 
 | `collect` | Daily snapshot: budget, market, table, all squads and transfers, every player's market value, fixtures. When a matchday has finished, it also runs `matchday` | ~40 |
 | `matchday [--day N]` | Points and scoring events (passes, shots, duels, goals ...) of every player for one matchday | ~500 |
 | `backfill` | One year of market values and past points for every player, all transfers of every manager | ~1000 |
+| `backup` | Consistent copy of the database into `data/backups/` (safe while the bot runs) | 0 |
 | `report` | Prints your squad, the market, the table and data counts from the local database | 0 |
 
 ## Running it every day
 
-Market values update once a day at about 22:00 German time. The timer in `deploy/` runs the
-collection at 22:30 (plus up to 20 minutes of random delay):
+Market values update once a day at about 22:00 German time. The timer in `deploy/` runs at 22:30
+(plus up to 20 minutes of random delay): first a backup of the database (`data/backups/`, the
+newest 14 are kept), then the collection.
+
+The bot is meant to run on an always-on machine. Run it on **one** machine only, so two copies of
+the database don't drift apart.
+
+### On a Raspberry Pi (recommended)
+
+1. Flash **Raspberry Pi OS Lite (64-bit)** with Raspberry Pi Imager. In its settings, set a
+   hostname (e.g. `kickbase-pi`), a user, your Wi-Fi if not on Ethernet, and enable SSH with your
+   public key (`~/.ssh/id_ed25519.pub`; create one with `ssh-keygen -t ed25519` if you have none).
+2. Boot the Pi, then from the PC, in this folder:
+
+   ```bash
+   deploy/move-to-pi.sh youruser@kickbase-pi.local
+   ```
+
+   This installs everything on the Pi (`deploy/setup-pi.sh`), copies your `.env` and database
+   over, starts the timer there and stops it on the PC.
+3. To work on the code with fresh data, pull the Pi's latest backup to the PC:
+
+   ```bash
+   deploy/pull-from-pi.sh youruser@kickbase-pi.local
+   ```
+
+   This mirrors the Pi's backups to `data/pi-backups/` and replaces the PC's `data/kickbase.db`.
+
+To update the Pi after pushing new code: `ssh youruser@kickbase-pi.local 'bash -s' < deploy/setup-pi.sh`.
+
+### On any Linux machine
 
 ```bash
 mkdir -p ~/.config/systemd/user
@@ -64,7 +94,8 @@ systemctl --user enable --now kickbase-collect.timer
 journalctl --user -u kickbase-collect -f       # see what it does
 ```
 
-The service expects the project in `~/Work/kickbase-bot`; change `WorkingDirectory` if yours is elsewhere.
+The service expects the project in `~/Work/kickbase-bot`. On a machine nobody stays logged in to,
+also run `sudo loginctl enable-linger $USER`.
 
 ## Data
 
@@ -80,7 +111,7 @@ Everything is stored in `data/kickbase.db` (SQLite). Every API response is also 
 | `managers`, `manager_snapshots` | The managers in your league and their points, rank and team value per day |
 | `squad_snapshots` | Every manager's squad per day, with purchase prices |
 | `transfers` | Every transfer of every manager, with price |
-| `player_matchdays` | Points and minutes per player per matchday |
+| `player_matchdays` | Points and minutes per player per matchday, for every competition and season in the history (back to 2013/14 for some players), including future fixtures |
 | `player_events` | The scoring events behind those points, typed by `event_types` |
 | `v_transfer_overpay` (view) | Price paid vs. market value on the day of each transfer |
 

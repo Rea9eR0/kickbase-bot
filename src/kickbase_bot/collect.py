@@ -23,6 +23,8 @@ from .db import now_iso
 log = logging.getLogger(__name__)
 
 BERLIN = ZoneInfo("Europe/Berlin")
+# Names as the performance history spells them, so match centre rows line up with history rows.
+COMPETITION_NAMES = {"1": "Bundesliga", "2": "2. Bundesliga", "3": "La Liga"}
 FINISHED = 2
 
 
@@ -333,18 +335,20 @@ class Collector:
 
     def _store_player_center(self, pid: str, day: int, pc: dict[str, Any]) -> None:
         self.conn.execute(
-            """INSERT OR REPLACE INTO player_matchdays
-               (player_id, season, matchday, points, match_minutes, status, match_date,
-                team1_id, team2_id, team1_goals, team2_goals, player_team_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT(player_id, season, matchday) DO UPDATE SET
+            """INSERT INTO player_matchdays
+               (player_id, competition, season, matchday, match_id, points, match_minutes, status,
+                match_status, match_date, team1_id, team2_id, team1_goals, team2_goals, player_team_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(player_id, competition, season, matchday) DO UPDATE SET
+                 match_id = excluded.match_id, match_status = excluded.match_status,
                  points = excluded.points, match_minutes = excluded.match_minutes, status = excluded.status,
                  match_date = excluded.match_date, team1_id = excluded.team1_id, team2_id = excluded.team2_id,
                  team1_goals = excluded.team1_goals, team2_goals = excluded.team2_goals,
                  player_team_id = excluded.player_team_id""",
             (
-                pid, self.season, day, _int(pc.get("p")), _int(pc.get("mt")), _int(pc.get("st")),
-                pc.get("md"), _str(pc.get("t1")), _str(pc.get("t2")), _int(pc.get("t1g")),
+                pid, COMPETITION_NAMES.get(self.competition_id or "1", f"competition {self.competition_id}"),
+                self.season, day, _str(pc.get("mi")), _int(pc.get("p")), _int(pc.get("mt")), _int(pc.get("st")),
+                _int(pc.get("mst")), pc.get("md"), _str(pc.get("t1")), _str(pc.get("t2")), _int(pc.get("t1g")),
                 _int(pc.get("t2g")), _str(pc.get("tid")),
             ),
         )
@@ -399,25 +403,35 @@ class Collector:
         return {"players": len(pids), "market_values": mv_rows, "matchdays": perf_rows, "transfers": transfers}
 
     def _store_performance(self, pid: str, perf: dict[str, Any]) -> int:
-        rows = 0
-        for season in perf.get("it", []):
-            name = normalize_season(season.get("ti"))
-            for m in season.get("ph", []):
-                if m.get("day") is None:
-                    continue
-                self.conn.execute(
-                    """INSERT INTO player_matchdays
-                       (player_id, season, matchday, points, minutes, status, match_date,
-                        team1_id, team2_id, team1_goals, team2_goals, player_team_id)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                       ON CONFLICT(player_id, season, matchday) DO UPDATE SET
-                         minutes = excluded.minutes,
-                         points = COALESCE(player_matchdays.points, excluded.points)""",
-                    (
-                        pid, name, _int(m.get("day")), _int(m.get("p")), _int(m.get("mp")), _int(m.get("st")),
-                        m.get("md"), _str(m.get("t1")), _str(m.get("t2")), _int(m.get("t1g")),
-                        _int(m.get("t2g")), _str(m.get("pt")),
-                    ),
-                )
-                rows += 1
-        return rows
+        return store_performance(self.conn, pid, perf)
+
+
+def store_performance(conn: sqlite3.Connection, pid: str, perf: dict[str, Any]) -> int:
+    """Stores a player's performance history: every competition and season, including future fixtures."""
+    rows = 0
+    for season in perf.get("it", []):
+        name = normalize_season(season.get("ti"))
+        competition = season.get("n") or "unknown"
+        for m in season.get("ph", []):
+            if m.get("day") is None or name is None:
+                continue
+            conn.execute(
+                """INSERT INTO player_matchdays
+                   (player_id, competition, season, matchday, match_id, points, minutes, status, match_status,
+                    match_date, team1_id, team2_id, team1_goals, team2_goals, player_team_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(player_id, competition, season, matchday) DO UPDATE SET
+                     match_id = excluded.match_id,
+                     minutes = excluded.minutes,
+                     match_status = excluded.match_status,
+                     points = COALESCE(player_matchdays.points, excluded.points),
+                     status = COALESCE(player_matchdays.status, excluded.status)""",
+                (
+                    pid, competition, name, _int(m.get("day")), _str(m.get("mi")), _int(m.get("p")),
+                    _int(m.get("mp")), _int(m.get("st")), _int(m.get("mdst")), m.get("md"),
+                    _str(m.get("t1")), _str(m.get("t2")), _int(m.get("t1g")), _int(m.get("t2g")),
+                    _str(m.get("pt")),
+                ),
+            )
+            rows += 1
+    return rows

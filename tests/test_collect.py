@@ -78,7 +78,11 @@ class FakeClient:
         return {"it": [{"dt": 20788, "mv": 1_000_000}, {"dt": 20789, "mv": 1_050_000}]}
 
     def player_performance(self, lid, pid):
-        return {"it": [{"ti": "2025/2026", "ph": [{"day": 1, "p": 120, "mp": "90'", "st": 5, "pt": "2"}]}]}
+        return {"it": [
+            {"ti": "2025/2026", "n": "Bundesliga", "ph": [{"day": 1, "p": 120, "mp": "90'", "st": 5, "pt": "2", "mdst": 2}]},
+            # Same season and matchday number in another competition must not overwrite the row above.
+            {"ti": "2025/2026", "n": "2. Bundesliga", "ph": [{"day": 1, "p": 50, "mp": "30'", "st": 3, "pt": "9", "mdst": 2}]},
+        ]}
 
 
 def test_daily_matchday_backfill_and_report(tmp_path: Path):
@@ -97,7 +101,9 @@ def test_daily_matchday_backfill_and_report(tmp_path: Path):
     assert c.next_uncollected_matchday() is None  # already done
     assert conn.execute("SELECT purchase_price FROM squad_snapshots WHERE player_id = '300'").fetchone()[0] == 1_000_000
     assert conn.execute("SELECT start_probability FROM player_snapshots WHERE player_id = '100'").fetchone()[0] == 1
-    row = conn.execute("SELECT minutes, match_minutes FROM player_matchdays WHERE player_id = '100' AND matchday = 1").fetchone()
+    row = conn.execute(
+        "SELECT minutes, match_minutes FROM player_matchdays WHERE player_id = '100' AND competition = 'Bundesliga'"
+    ).fetchone()
     assert tuple(row) == (None, 94)  # the match centre gives the match length, not minutes played
 
     result = c.run_backfill()
@@ -106,8 +112,15 @@ def test_daily_matchday_backfill_and_report(tmp_path: Path):
     assert abs(overpay - 0.10) < 1e-9
 
     # The performance history fills in the real minutes played.
-    row = conn.execute("SELECT minutes, match_minutes, points FROM player_matchdays WHERE player_id = '100' AND matchday = 1").fetchone()
+    row = conn.execute(
+        "SELECT minutes, match_minutes, points FROM player_matchdays"
+        " WHERE player_id = '100' AND matchday = 1 AND competition = 'Bundesliga'"
+    ).fetchone()
     assert tuple(row) == (90, 94, 120)
+    row = conn.execute(
+        "SELECT minutes, points FROM player_matchdays WHERE player_id = '100' AND competition = '2. Bundesliga'"
+    ).fetchone()
+    assert tuple(row) == (30, 50)
 
     # Second backfill skips players already done.
     assert c.run_backfill()["players"] == 0
