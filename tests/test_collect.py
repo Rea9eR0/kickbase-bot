@@ -41,7 +41,8 @@ class FakeClient:
 
     def manager_squad(self, lid, mid):
         pid = "300" if mid == "m1" else "200"
-        return {"it": [{"pi": pid, "pn": f"P{pid}", "tid": "2", "pos": 3, "prc": 1_000_000, "mv": 1_200_000, "mvgl": 200_000}]}
+        # The real API sends no purchase price, only the gain since purchase (mvgl).
+        return {"it": [{"pi": pid, "pn": f"P{pid}", "tid": "2", "pos": 3, "mv": 1_200_000, "mvgl": 200_000}]}
 
     def manager_transfers(self, lid, mid, start=0):
         if start > 0:
@@ -54,7 +55,7 @@ class FakeClient:
     def team_profile(self, lid, tid):
         if tid == "2":
             return {"it": [
-                {"i": "100", "n": "Striker", "pos": 4, "mv": 10_000_000, "mvt": 1, "tfhmvt": 50_000, "ap": 150, "st": 0, "lst": 0},
+                {"i": "100", "n": "Striker", "pos": 4, "mv": 10_000_000, "mvt": 1, "tfhmvt": 50_000, "ap": 150, "st": 0, "lst": 0, "prob": 1},
                 {"i": "300", "n": "P300", "pos": 3, "mv": 1_200_000, "mvt": 0, "tfhmvt": -10_000, "ap": 60, "st": 0, "lst": 1},
             ]}
         return {"it": [{"i": "200", "n": "Keeper", "pos": 1, "mv": 2_000_000, "mvt": 2, "tfhmvt": 0, "ap": 90, "st": 1, "lst": 1}]}
@@ -69,7 +70,7 @@ class FakeClient:
         return {"it": [{"i": 3366, "ti": "Goal"}, {"i": 3426, "ti": "Pass"}]}
 
     def player_center(self, cid, pid, day, lid):
-        return {"tid": "2", "p": 120, "mt": 90, "st": 5, "mi": 9001, "t1": 2, "t2": 3, "t1g": 2, "t2g": 1,
+        return {"tid": "2", "p": 120, "mt": 94, "st": 5, "mi": 9001, "t1": 2, "t2": 3, "t1g": 2, "t2g": 1,
                 "events": [{"ei": f"e{pid}1", "eti": 3366, "p": 100, "mt": 12}, {"ei": f"e{pid}2", "eti": 3426, "p": 20, "mt": 40}]}
 
     def player_market_value(self, lid, pid, timeframe=365):
@@ -94,11 +95,19 @@ def test_daily_matchday_backfill_and_report(tmp_path: Path):
     assert conn.execute("SELECT seller_id FROM market_listings WHERE player_id = '200'").fetchone()[0] == "m2"
     assert conn.execute("SELECT COUNT(*) FROM player_events").fetchone()[0] == 2 * summary["matchday_players"]
     assert c.next_uncollected_matchday() is None  # already done
+    assert conn.execute("SELECT purchase_price FROM squad_snapshots WHERE player_id = '300'").fetchone()[0] == 1_000_000
+    assert conn.execute("SELECT start_probability FROM player_snapshots WHERE player_id = '100'").fetchone()[0] == 1
+    row = conn.execute("SELECT minutes, match_minutes FROM player_matchdays WHERE player_id = '100' AND matchday = 1").fetchone()
+    assert tuple(row) == (None, 94)  # the match centre gives the match length, not minutes played
 
     result = c.run_backfill()
     assert result["players"] == 3
     overpay = conn.execute("SELECT overpay FROM v_transfer_overpay WHERE player_id = '300'").fetchone()[0]
     assert abs(overpay - 0.10) < 1e-9
+
+    # The performance history fills in the real minutes played.
+    row = conn.execute("SELECT minutes, match_minutes, points FROM player_matchdays WHERE player_id = '100' AND matchday = 1").fetchone()
+    assert tuple(row) == (90, 94, 120)
 
     # Second backfill skips players already done.
     assert c.run_backfill()["players"] == 0

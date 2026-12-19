@@ -53,6 +53,14 @@ def _str(value: Any) -> str | None:
     return None if value is None else str(value)
 
 
+def _purchase_price(p: dict[str, Any]) -> int | None:
+    """Squad responses carry no purchase price, but `mvgl` is the gain since purchase."""
+    if p.get("prc") is not None:
+        return _int(p["prc"])
+    mv, gain = _int(p.get("mv")), _int(p.get("mvgl"))
+    return mv - gain if mv is not None and gain is not None else None
+
+
 class Collector:
     def __init__(self, client: KickbaseClient, conn: sqlite3.Connection, league_id: str):
         self.client = client
@@ -106,8 +114,9 @@ class Collector:
             seller_id = _str(seller.get("i")) if isinstance(seller, dict) else _str(seller)
             self.conn.execute(
                 """INSERT OR REPLACE INTO market_listings
-                   (snapshot_at, player_id, seller_id, price, market_value, expires_in_s, offer_count, raw)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   (snapshot_at, player_id, seller_id, price, market_value, expires_in_s, offer_count,
+                    start_probability, raw)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     snapshot_at,
                     pid,
@@ -116,6 +125,7 @@ class Collector:
                     _int(it.get("mv")),
                     _int(it.get("exs")),
                     _int(it.get("ofc")),
+                    _int(it.get("prob")),
                     json.dumps(it, ensure_ascii=False),
                 ),
             )
@@ -157,7 +167,7 @@ class Collector:
                     """INSERT OR REPLACE INTO squad_snapshots
                        (snapshot_date, manager_id, player_id, purchase_price, market_value, mv_gain)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (today, mid, pid, _int(p.get("prc")), _int(p.get("mv")), _int(p.get("mvgl"))),
+                    (today, mid, pid, _purchase_price(p), _int(p.get("mv")), _int(p.get("mvgl"))),
                 )
                 squad_rows += 1
             if ids and ids == my_ids:
@@ -206,11 +216,11 @@ class Collector:
                 self.conn.execute(
                     """INSERT OR REPLACE INTO player_snapshots
                        (snapshot_date, player_id, team_id, market_value, mv_trend, mv_change_1d,
-                        avg_points, status, owner_status)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        avg_points, status, owner_status, start_probability)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (
                         today, pid, tid, _int(p.get("mv")), _int(p.get("mvt")), _int(p.get("tfhmvt")),
-                        _int(p.get("ap")), _int(p.get("st")), _int(p.get("lst")),
+                        _int(p.get("ap")), _int(p.get("st")), _int(p.get("lst")), _int(p.get("prob")),
                     ),
                 )
                 if p.get("mv") is not None:
@@ -324,9 +334,14 @@ class Collector:
     def _store_player_center(self, pid: str, day: int, pc: dict[str, Any]) -> None:
         self.conn.execute(
             """INSERT OR REPLACE INTO player_matchdays
-               (player_id, season, matchday, points, minutes, status, match_date,
+               (player_id, season, matchday, points, match_minutes, status, match_date,
                 team1_id, team2_id, team1_goals, team2_goals, player_team_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(player_id, season, matchday) DO UPDATE SET
+                 points = excluded.points, match_minutes = excluded.match_minutes, status = excluded.status,
+                 match_date = excluded.match_date, team1_id = excluded.team1_id, team2_id = excluded.team2_id,
+                 team1_goals = excluded.team1_goals, team2_goals = excluded.team2_goals,
+                 player_team_id = excluded.player_team_id""",
             (
                 pid, self.season, day, _int(pc.get("p")), _int(pc.get("mt")), _int(pc.get("st")),
                 pc.get("md"), _str(pc.get("t1")), _str(pc.get("t2")), _int(pc.get("t1g")),
@@ -395,7 +410,9 @@ class Collector:
                        (player_id, season, matchday, points, minutes, status, match_date,
                         team1_id, team2_id, team1_goals, team2_goals, player_team_id)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                       ON CONFLICT(player_id, season, matchday) DO NOTHING""",
+                       ON CONFLICT(player_id, season, matchday) DO UPDATE SET
+                         minutes = excluded.minutes,
+                         points = COALESCE(player_matchdays.points, excluded.points)""",
                     (
                         pid, name, _int(m.get("day")), _int(m.get("p")), _int(m.get("mp")), _int(m.get("st")),
                         m.get("md"), _str(m.get("t1")), _str(m.get("t2")), _int(m.get("t1g")),

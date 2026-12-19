@@ -5,6 +5,7 @@ score points and why, where market values are heading, how much the other manage
 transfer market, and later, what to bid, sell and line up.
 
 **Status: phase 1 of 4: data collection. The bot only reads; it does not bid, sell or change the lineup yet.**
+The vision, the detailed status and what we know about the API are in [docs/PROJECT.md](docs/PROJECT.md).
 
 > This is an unofficial hobby project, not affiliated with Kickbase. It uses the undocumented
 > Kickbase API as mapped by the community in

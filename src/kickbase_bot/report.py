@@ -36,7 +36,10 @@ def build_report(conn: sqlite3.Connection) -> str:
     if me and last_day:
         rows = conn.execute(
             """SELECT p.name, p.position, s.market_value, s.purchase_price, s.mv_gain,
-                      ps.mv_change_1d, ps.avg_points
+                      s.market_value - (SELECT h.market_value FROM market_value_history h
+                                        WHERE h.player_id = s.player_id AND h.date < s.snapshot_date
+                                        ORDER BY h.date DESC LIMIT 1) AS mv_change_1d,
+                      ps.avg_points
                FROM squad_snapshots s
                JOIN players p USING (player_id)
                LEFT JOIN player_snapshots ps ON ps.player_id = s.player_id AND ps.snapshot_date = s.snapshot_date
@@ -46,7 +49,7 @@ def build_report(conn: sqlite3.Connection) -> str:
         ).fetchall()
         out.append(f"\nYour squad ({len(rows)} players, {last_day})")
         out.append(_table(
-            ["Player", "Pos", "Value", "Paid", "Gain", "Today", "Avg pts"],
+            ["Player", "Pos", "Value", "Paid", "Gain", "Since last day", "Avg pts"],
             [[r["name"] or "?", POSITIONS.get(r["position"], "?"), money(r["market_value"]),
               money(r["purchase_price"]), signed_money(r["mv_gain"]), signed_money(r["mv_change_1d"]),
               str(r["avg_points"] if r["avg_points"] is not None else "-")] for r in rows],

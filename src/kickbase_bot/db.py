@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS player_snapshots (
     avg_points      INTEGER,
     status          INTEGER,   -- fit/injured/etc. (raw code)
     owner_status    INTEGER,   -- raw `lst` code
+    start_probability INTEGER, -- raw `prob`: lineup forecast shown in the app (1 = sure starter ... 5, unverified)
     PRIMARY KEY (snapshot_date, player_id)
 );
 
@@ -78,6 +79,7 @@ CREATE TABLE IF NOT EXISTS market_listings (
     market_value  INTEGER,
     expires_in_s  INTEGER,
     offer_count   INTEGER,
+    start_probability INTEGER,
     raw           TEXT,
     PRIMARY KEY (snapshot_at, player_id)
 );
@@ -103,7 +105,7 @@ CREATE TABLE IF NOT EXISTS squad_snapshots (
     snapshot_date   TEXT NOT NULL,
     manager_id      TEXT NOT NULL,
     player_id       TEXT NOT NULL,
-    purchase_price  INTEGER,
+    purchase_price  INTEGER,     -- not sent by the API: derived as market_value - mv_gain
     market_value    INTEGER,
     mv_gain         INTEGER,
     PRIMARY KEY (snapshot_date, manager_id, player_id)
@@ -113,7 +115,7 @@ CREATE TABLE IF NOT EXISTS squad_snapshots (
 CREATE TABLE IF NOT EXISTS transfers (
     manager_id    TEXT NOT NULL,
     player_id     TEXT NOT NULL,
-    transfer_type INTEGER,       -- raw `tty`: seems to be 1 = bought, 2 = sold (unverified)
+    transfer_type INTEGER,       -- raw `tty`: 2 = sold (checked against squads), 1 = bought (assumed)
     price         INTEGER,
     other_party   TEXT,          -- other manager's name, NULL for Kickbase
     happened_at   TEXT NOT NULL,
@@ -142,9 +144,10 @@ CREATE TABLE IF NOT EXISTS player_matchdays (
     player_id   TEXT NOT NULL,
     season      TEXT NOT NULL,
     matchday    INTEGER NOT NULL,
-    points      INTEGER,
-    minutes     INTEGER,
-    status      INTEGER,
+    points      INTEGER,         -- NULL when the player did not play
+    minutes     INTEGER,         -- minutes played; only the performance history (backfill) sends it
+    match_minutes INTEGER,       -- length of the match incl. stoppage time (match centre `mt`)
+    status      INTEGER,         -- raw `st`: 5 = full match, 3 = subbed on/off, 1 and 4 = did not play (observed)
     match_date  TEXT,
     team1_id    TEXT,
     team2_id    TEXT,
@@ -207,7 +210,28 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Brings databases created by older versions up to the current schema."""
+    for table, column in (("player_snapshots", "start_probability"), ("market_listings", "start_probability")):
+        if column not in _columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER")
+    if "match_minutes" not in _columns(conn, "player_matchdays"):
+        # v0.1 stored the match length from the match centre as `minutes`; move it where it belongs.
+        conn.execute("ALTER TABLE player_matchdays ADD COLUMN match_minutes INTEGER")
+        conn.execute("UPDATE player_matchdays SET match_minutes = minutes, minutes = NULL")
+    conn.execute(
+        "UPDATE squad_snapshots SET purchase_price = market_value - mv_gain "
+        "WHERE purchase_price IS NULL AND market_value IS NOT NULL AND mv_gain IS NOT NULL"
+    )
+    conn.commit()
 
 
 def store_raw(conn: sqlite3.Connection, run_id: int | None, path: str, params: Any, body: Any) -> None:
