@@ -55,8 +55,8 @@ uv run kickbase-bot backfill              # then all of them; safe to interrupt 
 ## Running it every day
 
 Market values update once a day at about 22:00 German time. The timer in `deploy/` runs at 22:30
-(plus up to 20 minutes of random delay): first a backup of the database (`data/backups/`, the
-newest 14 are kept), then the collection.
+(plus up to 20 minutes of random delay): first the collection, then a backup of the database
+(`data/backups/`, the newest 14 are kept). The backup also runs when the collection fails.
 
 The bot is meant to run on an always-on machine. Run it on **one** machine only, so two copies of
 the database don't drift apart.
@@ -81,6 +81,17 @@ the database don't drift apart.
    ```
 
    This mirrors the Pi's backups to `data/pi-backups/` and replaces the PC's `data/kickbase.db`.
+   To do this every day, put `KICKBASE_PI=youruser@yourpi.local` in `.env.deploy` (git-ignored) and
+   install the PC timer, which runs at 23:30, or at the next boot if the PC was off:
+
+   ```bash
+   cp deploy/pc/kickbase-pull.* ~/.config/systemd/user/
+   systemctl --user daemon-reload && systemctl --user enable --now kickbase-pull.timer
+   ```
+
+Logs on the Pi: Raspberry Pi OS keeps the journal in memory only, and user units log to the system
+journal: `journalctl _SYSTEMD_USER_UNIT=kickbase-collect.service`. The outcome of every run is also
+in the `runs` table.
 
 To update the Pi after pushing new code: `ssh youruser@kickbase-pi.local 'bash -s' < deploy/setup-pi.sh`.
 

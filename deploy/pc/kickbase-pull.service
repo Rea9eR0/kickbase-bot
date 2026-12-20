@@ -1,0 +1,11 @@
+[Unit]
+Description=Kickbase bot: copy the Pi's latest database backup to this PC
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/Work/kickbase-bot
+# Holds KICKBASE_PI=user@host (git-ignored, see README).
+EnvironmentFile=%h/Work/kickbase-bot/.env.deploy
+ExecStart=%h/Work/kickbase-bot/deploy/pull-from-pi.sh

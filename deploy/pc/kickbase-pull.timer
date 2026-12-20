@@ -1,0 +1,9 @@
+[Unit]
+Description=Kickbase bot: pull the Pi's backup after its nightly run (or at boot if the PC was off)
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 Europe/Berlin
+Persistent=true
+
+[Install]
+WantedBy=timers.target

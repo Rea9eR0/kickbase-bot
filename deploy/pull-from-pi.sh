@@ -4,11 +4,14 @@
 # data/kickbase.db are overwritten.  Usage: deploy/pull-from-pi.sh user@host  (or set KICKBASE_PI)
 set -euo pipefail
 
-PI="${1:-${KICKBASE_PI:?usage: deploy/pull-from-pi.sh user@host (or set KICKBASE_PI)}}"
 cd "$(dirname "$0")/.."
+if [ -z "${1:-}" ] && [ -z "${KICKBASE_PI:-}" ] && [ -f .env.deploy ]; then
+  KICKBASE_PI="$(sed -n 's/^KICKBASE_PI=//p' .env.deploy)"
+fi
+PI="${1:-${KICKBASE_PI:?usage: deploy/pull-from-pi.sh user@host (or put KICKBASE_PI=user@host in .env.deploy)}}"
 
 mkdir -p data/pi-backups
-rsync -a --delete "$PI:Work/kickbase-bot/data/backups/" data/pi-backups/
+rsync -a --delete -e "ssh -o BatchMode=yes" "$PI:Work/kickbase-bot/data/backups/" data/pi-backups/
 latest="$(ls -1 data/pi-backups/kickbase-*.db | tail -n 1)"
 
 # Remove the old database's WAL files first: applied to the new copy they would corrupt it.
