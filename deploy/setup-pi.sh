@@ -6,10 +6,27 @@ set -euo pipefail
 REPO_URL="${REPO_URL:-https://github.com/Rea9eR0/kickbase-bot.git}"
 APP_DIR="$HOME/Work/kickbase-bot"   # the systemd service expects this path
 
-echo "==> System packages"
-sudo apt-get update -qq
-sudo apt-get install -y -qq git sqlite3 curl rsync >/dev/null
-sudo timedatectl set-timezone Europe/Berlin
+echo "==> System packages and settings"
+missing=()
+for cmd in git sqlite3 curl rsync; do
+  command -v "$cmd" >/dev/null || missing+=("$cmd")
+done
+linger="$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || echo no)"
+if [ ${#missing[@]} -gt 0 ] || [ "$linger" != yes ]; then
+  root_cmd="sudo loginctl enable-linger $USER"
+  [ ${#missing[@]} -gt 0 ] && root_cmd="sudo apt-get update && sudo apt-get install -y ${missing[*]} && $root_cmd"
+  if sudo -n true 2>/dev/null; then
+    bash -c "$root_cmd"
+  else
+    # Linger lets the user's timers run while nobody is logged in.
+    echo "This needs root once, and sudo asks for a password. Run this on the Pi, then run setup again:"
+    echo "  $root_cmd"
+    exit 3
+  fi
+fi
+if [ "$(timedatectl show -p Timezone --value 2>/dev/null)" != Europe/Berlin ]; then
+  echo "Note: the system time zone is not Europe/Berlin (the timer uses Berlin time anyway)."
+fi
 
 echo "==> uv"
 export PATH="$HOME/.local/bin:$PATH"
@@ -32,8 +49,6 @@ echo "==> systemd timer"
 mkdir -p "$HOME/.config/systemd/user"
 cp deploy/kickbase-collect.service deploy/kickbase-collect.timer "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
-# Let user timers run without anyone being logged in.
-sudo loginctl enable-linger "$USER"
 
 if [ -f .env ] && [ -f data/kickbase.db ]; then
   systemctl --user enable --now kickbase-collect.timer
