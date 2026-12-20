@@ -54,7 +54,7 @@ optimisation), optionally an LLM for reading injury/lineup news and writing the 
   from history without re-fetching.
 - Tests run against canned responses (`tests/`) and need no account: `uv run pytest`.
 
-## Status (updated 2026-12-20)
+## Status (updated 2026-12-20, evening)
 
 ### Done
 - `src/kickbase_bot/client.py`: Kickbase API v4 client (GET only), token cache in
@@ -71,11 +71,18 @@ optimisation), optionally an LLM for reading injury/lineup news and writing the 
 - Fixed in v0.3: matchday rows now carry the competition; before, a 2. Bundesliga matchday could
   overwrite a Bundesliga one. The migration re-parsed the stored raw responses, no new requests.
 
-### In progress
-- **Moving the bot to a Raspberry Pi 5** (the user's, not set up yet). Plan: flash Raspberry Pi OS
-  Lite 64-bit, then `deploy/move-to-pi.sh`. After that the Pi is the only machine that collects;
-  the PC is for development and gets the Pi's backups with `deploy/pull-from-pi.sh` (a daily PC
-  timer for that is still to be added). The scripts are written but not yet run against a real Pi.
+### Running in production (since 2026-12-20)
+- **The bot runs on the user's Raspberry Pi 5** (Raspberry Pi OS Lite 64-bit, project in
+  `~/Work/kickbase-bot` there, user systemd timer with linger enabled). Daily 22:30 Berlin time:
+  `collect`, then `backup` (newest 14 kept in `data/backups/`). The Pi's database is the source of truth.
+- **The PC does not collect.** Its `kickbase-pull.timer` (23:30, catches up at boot) runs
+  `deploy/pull-from-pi.sh`, which mirrors the Pi's backups to `data/pi-backups/` and replaces the
+  PC's `data/kickbase.db`. So the PC copy is for development and is overwritten daily. The Pi's
+  address is in the PC's git-ignored `.env.deploy`.
+- Deploy code changes to the Pi: push to GitHub, then
+  `ssh <pi> 'bash -s' < deploy/setup-pi.sh` (pulls, syncs, runs the tests, reinstalls the units).
+- Pi logs: `journalctl _SYSTEMD_USER_UNIT=kickbase-collect.service` (in memory only; the `runs`
+  table keeps every run's outcome).
 
 ### Not done yet
 - The league is new and small, so there is little transfer history yet. The overpay model (phase 3)
@@ -127,7 +134,8 @@ Still open:
 
 ## Next steps (phase 2: predictions)
 
-1. Finish the move to the Pi (see Status) so no day of market data is lost.
+1. Check after a few days that the Pi's runs are all `ok` and that matchday 14 was collected
+   automatically (`SELECT * FROM runs` on the PC copy).
 2. Build a feature table per (player, matchday): position, club, opponent strength (from the league
    table and team goals), home/away, recent points and minutes, start probability, status, and the
    player's event mix (share of points from passes vs. duels vs. goals).
